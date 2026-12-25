@@ -1,0 +1,262 @@
+{
+  "schemaVersion": 3,
+  "minCindyVersion": "0.1.150",
+  "id": "huawei-obs",
+  "name": "华为云 OBS",
+  "description": "让 AI 查看、下载、上传和删除华为云 OBS 桶里的文件，并生成限时下载链接。AK/SK 由 Cindy 加密保管，不会出现在对话里。",
+  "whenToUse": "需要查看华为云 OBS（对象存储）桶里有哪些文件，把 OBS 上的文件（如数据库导出、报表、日志）下载到本地分析，把本地文件上传到 OBS，删除 OBS 上的文件，或生成一个能分享的限时下载链接时找我",
+  "version": "1.1.0",
+  "releaseNotes": "上传、覆盖、删除和生成分享链接默认只针对设置里的默认桶；对其它桶做这些操作时，插件会在对话里放一张确认卡，你点「确认」后才执行，手机上也能点，跟任务的权限模式无关。\n新增删除文件功能：一次只删一个写明完整名称的文件，删除前后都会核对。\n自动识别桶所在区域，不同区域的桶不用改设置就能访问。\n可以在 Cindy 的插件页检查并安装新版本。",
+  "entry": "main.js",
+  "command": "obs",
+  "settingsHtml": "settings.html",
+  "githubRelease": "goolke/cindy-huawei-obs",
+  "tools": [
+    {
+      "name": "obs_list",
+      "description": "列出华为云 OBS 桶里的文件和文件夹（按 / 分层，像文件管理器一样一层一层看），返回对象名、大小、修改时间。没有指定桶、设置里也没有默认桶时，列出这个 AK 能看到的全部桶。找某个文件时先用 prefix 缩小范围；结果没列完时用返回的 marker 翻页。",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "bucket": {
+            "type": "string",
+            "description": "桶名。不传时用插件设置里的默认桶。"
+          },
+          "prefix": {
+            "type": "string",
+            "description": "只列这个前缀下的内容，例如 exports/2026-12/。文件夹要以 / 结尾。"
+          },
+          "recursive": {
+            "type": "boolean",
+            "description": "传 true 时不分层，直接列出前缀下所有子文件夹里的文件。默认 false。"
+          },
+          "max_keys": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 1000,
+            "description": "最多返回多少个文件（默认 200，最多 1000）。"
+          },
+          "marker": {
+            "type": "string",
+            "description": "翻页用：上一次结果里的 nextMarker。"
+          }
+        }
+      }
+    },
+    {
+      "name": "obs_download",
+      "description": "把 OBS 上的一个文件下载到当前任务工作目录的 obs-downloads/ 文件夹（自动建目录并放一个忽略全部内容的 .gitignore；同名不覆盖，自动加序号），返回本地路径和大小。大文件分段并行下载：默认同步等最多 45 秒，没下完会转入后台继续并返回 job_id，之后用 obs_job_status 等待结果、查看进度或取消。一次下载一个文件；要下载一个文件夹里的多个文件，先用 obs_list 列出，再逐个下载。文件可能含敏感数据，用完应提醒用户删除。",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string",
+            "description": "要下载的对象名（完整路径），例如 exports/2026-12/data.csv。"
+          },
+          "bucket": {
+            "type": "string",
+            "description": "桶名。不传时用插件设置里的默认桶；任何能访问的桶都可以直接下载。"
+          },
+          "file_name": {
+            "type": "string",
+            "description": "保存的文件名（可选）。不传时用对象名的最后一段。"
+          },
+          "wait_seconds": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 100,
+            "description": "本次调用最多等几秒（默认 45，最多 100）。没传完会转入后台继续，返回 job_id。"
+          },
+          "timeout_minutes": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 240,
+            "description": "整个传输最长多少分钟（默认 120，最多 240），超时自动停止。"
+          }
+        },
+        "required": [
+          "key"
+        ]
+      }
+    },
+    {
+      "name": "obs_upload",
+      "description": "把当前任务工作目录里的一个文件上传到 OBS，默认传到插件设置里的默认桶。目标不是插件设置里的默认桶时，插件会先在对话里放一张确认卡（25 分钟内有效，用户晚点再点也可以），用户点「确认」后插件才执行：本次调用会先等用户约 40 秒，还没确认就返回 kind:awaiting_confirmation 和 job_id，这时提醒用户点卡片，再用 obs_job_status 传这个 job_id 等结果，不要重复调用本工具。用户取消或超时返回 OBS_NOT_CONFIRMED，此时不要换方式重试，先问用户。默认不覆盖：已有同名文件时会报错并说明现有文件的大小和时间，确认要覆盖再传 overwrite:true。大文件分段并行上传：默认同步等最多 45 秒（经过确认的上传最多 30 秒），没传完会转入后台继续并返回 job_id，之后用 obs_job_status 等待结果或取消（取消后 OBS 上不会留下半个文件）。只能上传工作目录里的文件，不能上传文件夹。",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string",
+            "description": "要上传的本地文件，相对当前任务工作目录，例如 reports/summary.xlsx。"
+          },
+          "key": {
+            "type": "string",
+            "description": "上传后的对象名。不传时用本地文件名放在桶的根目录；以 / 结尾时表示放进这个文件夹，例如 reports/。"
+          },
+          "bucket": {
+            "type": "string",
+            "description": "目标桶名。不传时用插件设置里的默认桶；传其它桶需要用户在确认卡上确认。"
+          },
+          "overwrite": {
+            "type": "boolean",
+            "description": "OBS 上已有同名文件时是否覆盖。默认 false。"
+          },
+          "wait_seconds": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 100,
+            "description": "本次调用最多等几秒（默认 45，最多 100）。没传完会转入后台继续，返回 job_id。"
+          },
+          "timeout_minutes": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 240,
+            "description": "整个传输最长多少分钟（默认 120，最多 240），超时自动停止。"
+          }
+        },
+        "required": [
+          "path"
+        ]
+      }
+    },
+    {
+      "name": "obs_link",
+      "description": "为 OBS 上的一个文件生成限时下载链接，拿到链接的人不用登录华为云就能在有效期内下载（浏览器、手机都能打开）。默认 60 分钟有效，最长 7 天。目标不是插件设置里的默认桶时，插件会先在对话里放一张确认卡（25 分钟内有效，用户晚点再点也可以），用户点「确认」后插件才执行：本次调用会先等用户约 40 秒，还没确认就返回 kind:awaiting_confirmation 和 job_id，这时提醒用户点卡片，再用 obs_job_status 传这个 job_id 等结果，不要重复调用本工具。用户取消或超时返回 OBS_NOT_CONFIRMED，此时不要换方式重试，先问用户。链接相当于临时钥匙，只发给需要的人；链接里带有 AK（不含 SK）。会先确认文件存在。",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string",
+            "description": "对象名（完整路径）。"
+          },
+          "bucket": {
+            "type": "string",
+            "description": "桶名。不传时用插件设置里的默认桶；其它桶的文件需要用户在确认卡上确认。"
+          },
+          "expires_minutes": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 10080,
+            "description": "有效期，单位分钟（默认 60，最多 10080 即 7 天）。"
+          }
+        },
+        "required": [
+          "key"
+        ]
+      }
+    },
+    {
+      "name": "obs_delete",
+      "description": "删除 OBS 上的一个文件，默认删插件设置里默认桶中的文件。目标不是插件设置里的默认桶时，插件会先在对话里放一张确认卡（25 分钟内有效，用户晚点再点也可以），用户点「确认」后插件才执行：本次调用会先等用户约 40 秒，还没确认就返回 kind:awaiting_confirmation 和 job_id，这时提醒用户点卡片，再用 obs_job_status 传这个 job_id 等结果，不要重复调用本工具。用户取消或超时返回 OBS_NOT_CONFIRMED，此时不要换方式重试，先问用户。必须给出完整对象名，一次只删一个；不能删除文件夹，也不支持按前缀批量删除。删除前确认文件存在，删除后再核对。桶没有开启多版本控制时删除无法恢复，删除用户的文件前应先说明要删哪个文件并得到确认。",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string",
+            "description": "要删除的对象名（完整路径），例如 exports/2026-12/data.csv。"
+          },
+          "bucket": {
+            "type": "string",
+            "description": "桶名。不传时用插件设置里的默认桶；传其它桶需要用户在确认卡上确认。"
+          }
+        },
+        "required": [
+          "key"
+        ]
+      }
+    },
+    {
+      "name": "obs_job_status",
+      "description": "查看 obs_download / obs_upload 转入后台的传输任务，或等待非默认桶操作的确认结果（job_id 以 confirm- 开头）：等待完成并拿到结果、查看进度，或取消（确认卡还没被点时 cancel 会撤回它）。不传 job_id 时列出最近的传输任务。",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "job_id": {
+            "type": "string",
+            "description": "obs_download / obs_upload 返回的 job_id，或上传、删除、生成链接在等待确认时返回的 confirm- 开头的 job_id。"
+          },
+          "wait_seconds": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 100,
+            "description": "最多等几秒（默认 45，最多 100）。传 0 只看当前进度。"
+          },
+          "action": {
+            "type": "string",
+            "enum": [
+              "status",
+              "cancel"
+            ],
+            "description": "status（默认）查看或等待；cancel 取消。"
+          }
+        }
+      }
+    },
+    {
+      "name": "obs_ping",
+      "description": "测试 OBS 连接：确认 AK/SK、区域和默认桶是否可用，并列出这个 AK 能看到的桶。下载、上传报权限或区域错误时用它排查。",
+      "parameters": {
+        "type": "object",
+        "properties": {}
+      }
+    }
+  ],
+  "node": {
+    "entry": "node/worker.cjs",
+    "protocol": "json-rpc-stdio",
+    "lifecycle": "on-demand",
+    "idleTimeoutSeconds": 1800,
+    "secretBindings": [
+      {
+        "key": "access_key_id",
+        "label": "Access Key ID（AK）",
+        "hint": "华为云访问密钥的 AK（相当于账号名）。存进 Cindy 加密保险库；生成的限时下载链接里会带上 AK，这是 OBS 链接的固有格式，单独拿到 AK 不能访问数据。",
+        "methods": [
+          "obs/ping",
+          "obs/list",
+          "obs/link",
+          "obs/download",
+          "obs/upload",
+          "obs/delete"
+        ]
+      },
+      {
+        "key": "secret_access_key",
+        "label": "Secret Access Key（SK）",
+        "hint": "华为云访问密钥的 SK。只存进 Cindy 加密保险库，只在本机签名请求时使用，AI 和对话都看不到。",
+        "methods": [
+          "obs/ping",
+          "obs/list",
+          "obs/link",
+          "obs/download",
+          "obs/upload",
+          "obs/delete"
+        ]
+      }
+    ]
+  },
+  "setup": {
+    "requires": [
+      {
+        "anyOf": [
+          {
+            "kv": "endpoint",
+            "label": "OBS 区域或访问域名"
+          }
+        ]
+      },
+      {
+        "anyOf": [
+          "secret:access_key_id"
+        ]
+      },
+      {
+        "anyOf": [
+          "secret:secret_access_key"
+        ]
+      }
+    ]
+  },
+  "sessionContext": true,
+  "card": {}
+}

@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <link rel="stylesheet" href="/settings.css">
+</head>
+<body>
+  <section class="block">
+    <h3>OBS 区域与默认桶</h3>
+    <div class="grid">
+      <label class="field">区域或访问域名
+        <input id="endpoint" placeholder="例如 cn-north-4" autocomplete="off" spellcheck="false">
+        <span class="hint">填常用桶所在的区域，如 cn-north-4（北京四）、cn-east-3（上海一）、af-south-1（约翰内斯堡）。其它区域的桶会自动识别并切换地址。也可以填完整访问域名，如 obs.cn-north-4.myhuaweicloud.com（填自定义域名时不会自动切换区域）。</span>
+      </label>
+      <label class="field">默认桶（可选）
+        <input id="defaultBucket" placeholder="例如 my-data-bucket" autocomplete="off" spellcheck="false">
+        <span class="hint">AI 不指定桶时就用这个。只授权了单个桶的 AK 建议填上。</span>
+      </label>
+    </div>
+    <div class="actions">
+      <button id="saveConf" class="primary">保存</button>
+      <span id="confStatus" class="status" role="status"></span>
+    </div>
+  </section>
+
+  <section class="block">
+    <h3>访问密钥（AK/SK）</h3>
+    <p class="muted">AK 和 SK 直接交给 Cindy 加密保险库，保存后这里和 AI 都读不回原文，只在本机签名请求时使用。</p>
+    <div class="subhead">Access Key ID（AK）</div>
+    <div id="akState" class="pw-state">读取中…</div>
+    <div class="row">
+      <input id="ak" type="password" placeholder="输入 AK" autocomplete="new-password" spellcheck="false">
+      <button id="saveAk" class="primary">保存 AK</button>
+      <button id="clearAk">清除</button>
+    </div>
+    <span id="akStatus" class="status" role="status"></span>
+    <div class="subhead">Secret Access Key（SK）</div>
+    <div id="skState" class="pw-state">读取中…</div>
+    <div class="row">
+      <input id="sk" type="password" placeholder="输入 SK" autocomplete="new-password" spellcheck="false">
+      <button id="saveSk" class="primary">保存 SK</button>
+      <button id="clearSk">清除</button>
+    </div>
+    <span id="skStatus" class="status" role="status"></span>
+    <details class="guide">
+      <summary>怎么获取 AK/SK（建议用单独的 IAM 用户）</summary>
+      <ol>
+        <li>登录华为云控制台，进入「统一身份认证服务 IAM」→「用户」→「创建用户」，访问方式勾选「编程访问」，访问凭证选「访问密钥」。</li>
+        <li>给这个用户授权：只需要读写某个桶时，建自定义策略，只允许这个桶的对象操作（见下）；只读就去掉 PutObject、DeleteObject 和分段上传相关的权限。</li>
+        <li>创建完成后下载 credentials.csv，里面的 Access Key Id 和 Secret Access Key 分别填到上面。</li>
+        <li>建议在桶的「生命周期规则」里加一条「删除碎片」（例如 7 天），万一插件进程被强制结束，没传完的分段也会自动清掉。</li>
+        <li>插件生成的限时下载链接里会带上 AK（不含 SK），这是 OBS 链接的固有格式。</li>
+      </ol>
+      <pre class="result">{
+  "Version": "1.1",
+  "Statement": [
+    { "Effect": "Allow",
+      "Action": ["obs:bucket:ListBucket", "obs:bucket:HeadBucket"],
+      "Resource": ["OBS:*:*:bucket:你的桶名"] },
+    { "Effect": "Allow",
+      "Action": ["obs:object:GetObject", "obs:object:PutObject",
+                 "obs:object:DeleteObject", "obs:object:AbortMultipartUpload",
+                 "obs:object:ListMultipartUploadParts"],
+      "Resource": ["OBS:*:*:object:你的桶名/*"] }
+  ]
+}</pre>
+    </details>
+  </section>
+
+  <section class="block">
+    <h3>测试连接</h3>
+    <div class="actions">
+      <button id="test">测试连接</button>
+      <span id="testStatus" class="status" role="status"></span>
+    </div>
+    <pre id="testResult" class="result" hidden></pre>
+  </section>
+
+  <p class="muted tip">下载的文件保存在当前任务工作目录的 obs-downloads/ 文件夹。上传（含覆盖）、删除和生成分享链接默认只针对上面的默认桶；对其它桶做这些操作时，插件会在对话里放一张确认卡，你点「确认」后才执行（手机上也能点）。下载和列出文件不受限制。</p>
+
+  <script src="/settings.js"></script>
+</body>
+</html>
