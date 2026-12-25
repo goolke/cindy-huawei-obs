@@ -5,11 +5,12 @@
   "name": "华为云 OBS",
   "description": "让 AI 查看、下载、上传和删除华为云 OBS 桶里的文件，并生成限时下载链接。AK/SK 由 Cindy 加密保管，不会出现在对话里。",
   "whenToUse": "需要查看华为云 OBS（对象存储）桶里有哪些文件，把 OBS 上的文件（如数据库导出、报表、日志）下载到本地分析，把本地文件上传到 OBS，删除 OBS 上的文件，或生成一个能分享的限时下载链接时找我",
-  "version": "1.1.0",
-  "releaseNotes": "上传、覆盖、删除和生成分享链接默认只针对设置里的默认桶；对其它桶做这些操作时，插件会在对话里放一张确认卡，你点「确认」后才执行，手机上也能点，跟任务的权限模式无关。\n新增删除文件功能：一次只删一个写明完整名称的文件，删除前后都会核对。\n自动识别桶所在区域，不同区域的桶不用改设置就能访问。\n可以在 Cindy 的插件页检查并安装新版本。",
+  "version": "1.1.1",
+  "releaseNotes": "换上华为云图标。",
   "entry": "main.js",
   "command": "obs",
   "settingsHtml": "settings.html",
+  "icon": "assets/icon.png",
   "githubRelease": "goolke/cindy-huawei-obs",
   "tools": [
     {
