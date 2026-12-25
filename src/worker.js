@@ -188,16 +188,6 @@ function pickBucket(params, cfg, required) {
   return bucket;
 }
 
-// onlyDefault：默认桶专用工具，只认设置里的默认桶（main.js 已填好，这里再核对一次）。
-function scopedBucketOf(params, cfg) {
-  if (params && params.onlyDefault === true) {
-    if (!cfg.defaultBucket) throw new UserError('还没有设置默认桶，请在插件设置里填写。', 'NO_DEFAULT_BUCKET');
-    if (params.bucket && params.bucket !== cfg.defaultBucket) throw new UserError('这个工具只能操作默认桶。', 'NOT_DEFAULT_BUCKET');
-    return pickBucket({ bucket: cfg.defaultBucket }, cfg, true);
-  }
-  return pickBucket(params, cfg, true);
-}
-
 function readKey(params, field) {
   const key = params && typeof params[field] === 'string' ? params[field] : '';
   if (!key || key.length > 1024) throw new UserError('需要提供对象名（key），例如 exports/2026-12/data.csv。');
@@ -425,15 +415,19 @@ async function list(request) {
 
 // ---------- 限时下载链接 ----------
 
+function readLinkMinutes(p) {
+  let minutes = Number(p.expiresMinutes);
+  if (p.expiresMinutes === undefined || p.expiresMinutes === null || p.expiresMinutes === '') minutes = DEFAULT_LINK_MINUTES;
+  if (!Number.isFinite(minutes) || minutes < 1) throw new UserError(`expires_minutes 必须是 1–${MAX_LINK_MINUTES} 之间的分钟数。`);
+  return Math.min(MAX_LINK_MINUTES, Math.floor(minutes));
+}
+
 async function presign(request) {
   const p = request.params || {};
   let cfg = readConfig(p);
   const bucket = pickBucket(p, cfg, true);
   const key = readKey(p, 'key');
-  let minutes = Number(p.expiresMinutes);
-  if (p.expiresMinutes === undefined || p.expiresMinutes === null || p.expiresMinutes === '') minutes = DEFAULT_LINK_MINUTES;
-  if (!Number.isFinite(minutes) || minutes < 1) throw new UserError(`expires_minutes 必须是 1–${MAX_LINK_MINUTES} 之间的分钟数。`);
-  minutes = Math.min(MAX_LINK_MINUTES, Math.floor(minutes));
+  const minutes = readLinkMinutes(p);
   cfg = await forBucket(request, cfg, bucket);
   const client = openClient(request, cfg, { bucket });
   try {
@@ -458,11 +452,7 @@ async function presign(request) {
 
 // ---------- 删除 ----------
 
-async function remove(request) {
-  const p = request.params || {};
-  const callId = typeof p.callId === 'string' ? p.callId : null;
-  let cfg = readConfig(p);
-  const bucket = scopedBucketOf(p, cfg);
+function readDeleteKey(p) {
   const key = readKey(p, 'key');
   if (key.endsWith('/')) {
     throw new UserError('不能直接删除文件夹（以 / 结尾）。请指定具体的文件；要清空文件夹，先用 obs_list 列出，再逐个删除。');
@@ -470,6 +460,15 @@ async function remove(request) {
   if (key.split('/').some((seg) => seg === '.' || seg === '..')) {
     throw new UserError('对象名里不能有 . 或 .. 这样的路径段，请用 obs_list 列出的完整对象名。');
   }
+  return key;
+}
+
+async function remove(request) {
+  const p = request.params || {};
+  const callId = typeof p.callId === 'string' ? p.callId : null;
+  let cfg = readConfig(p);
+  const bucket = pickBucket(p, cfg, true);
+  const key = readDeleteKey(p);
   const busy = runningJobs().find((j) => j.bucket === bucket && j.key === key);
   if (busy || startingKeys.has(`${bucket}\n${key}`)) {
     throw new UserError(`这个文件正在${busy ? verb(busy) + `（任务 ${busy.id}）` : '准备上传或下载'}，请等它结束或取消后再删除。`, 'OBJECT_BUSY');
@@ -1036,7 +1035,33 @@ function resolveLocalFile(workdir, raw) {
   }
   const st = fs.statSync(full);
   if (!st.isFile()) throw new UserError(`「${input}」不是文件（不能直接上传文件夹，请逐个上传或先打包）。`);
-  return { full, rel: rel.split(path.sep).join('/'), name: path.basename(input), size: st.size };
+  return { full, rel: rel.split(path.sep).join('/'), name: path.basename(input), size: st.size, mtimeMs: st.mtimeMs, ctimeMs: st.ctimeMs, ino: st.ino, dev: st.dev };
+}
+
+function uploadKey(local, raw) {
+  let key = typeof raw === 'string' ? raw.trim() : '';
+  if (!key) key = local.name;
+  else if (key.endsWith('/')) key += local.name;
+  readKey({ key }, 'key');
+  return key;
+}
+
+// 用户确认的是“这一个文件的这一版内容”：确认后执行前再核对一次，变了就不传。
+// ctime（状态改变时间）在用户态改不回去，改内容后再把修改时间调回原样也能被发现。
+function fileIdentity(local) {
+  return { rel: local.rel, size: local.size, mtimeMs: local.mtimeMs, ctimeMs: local.ctimeMs, ino: local.ino, dev: local.dev };
+}
+
+function sameIdentity(a, b) {
+  return ['rel', 'size', 'mtimeMs', 'ctimeMs', 'ino', 'dev'].every((k) => a[k] === b[k]);
+}
+
+function checkExpected(local, key, expect) {
+  if (!expect) return;
+  const same = sameIdentity(fileIdentity(local), expect) && expect.key === key;
+  if (!same) {
+    throw new UserError('要上传的文件在你确认之后被改动、替换或改名了，为安全起见没有上传。请重新发起上传，并在新的确认卡上核对。', 'FILE_CHANGED');
+  }
 }
 
 // 停止后核对 OBS 上的实际结果：对象变成了这次上传的内容，说明取消到达时上传已经完成。
@@ -1048,13 +1073,11 @@ async function upload(request) {
   const p = request.params || {};
   const callId = typeof p.callId === 'string' ? p.callId : null;
   let cfg = readConfig(p);
-  const bucket = scopedBucketOf(p, cfg);
+  const bucket = pickBucket(p, cfg, true);
   const opts = { waitSeconds: readWaitSeconds(p), timeoutMinutes: readTimeoutMinutes(p), callId };
   const local = resolveLocalFile(p.workdir, p.path);
-  let key = typeof p.key === 'string' ? p.key.trim() : '';
-  if (!key) key = local.name;
-  else if (key.endsWith('/')) key += local.name;
-  readKey({ key }, 'key');
+  const key = uploadKey(local, p.key);
+  checkExpected(local, key, p.expect);
   const ctx = `${bucket}/${key}`;
   const release = reserveSlot();
   const agent = newAgent();
@@ -1075,8 +1098,21 @@ async function upload(request) {
     if (callId) pendingStarts.delete(callId);
     release();
     unmark();
-    const doneResult = (job, extraNote) => ({
+    // 经过确认的上传：传完再看一眼本地文件，上传过程中被改动过就在结果里提醒。
+    const changedDuring = () => {
+      if (!p.expect) return false;
+      try {
+        const st = fs.statSync(local.full);
+        return !sameIdentity(fileIdentity({ ...local, size: st.size, mtimeMs: st.mtimeMs, ctimeMs: st.ctimeMs, ino: st.ino, dev: st.dev }), p.expect);
+      } catch {
+        return true;
+      }
+    };
+    const doneResult = (job, extraNote) => {
+      const changed = changedDuring();
+      return {
       kind: 'upload',
+      ...(changed ? { fileChangedDuringUpload: true } : {}),
       job_id: job.id,
       bucket,
       key,
@@ -1085,8 +1121,10 @@ async function upload(request) {
       sizeText: sizeText(local.size),
       overwritten: existing ? true : undefined,
       elapsedSeconds: Math.max(0, Math.round((Date.now() - job.startedAt) / 1000)),
-      note: (extraNote || '') + '已上传。需要分享给别人时可以用 obs_link 生成限时下载链接。',
-    });
+      note: (changed ? '注意：本地文件在上传过程中被改动过，OBS 上的内容可能和用户确认时的版本不一致，请告诉用户。' : '')
+        + (extraNote || '') + '已上传。需要分享给别人时可以用 obs_link 生成限时下载链接。',
+      };
+    };
     return await startJob('upload', { bucket, key, size: local.size, hadExisting: Boolean(existing) }, opts, async (job) => {
       job.cleanup = () => agent.destroy();
       job.afterStop = async () => {
@@ -1204,7 +1242,30 @@ process.on('uncaughtException', (err) => {
 
 // ---------- 分发 ----------
 
+// ---------- 确认卡预检 ----------
+// 非默认桶的操作在弹确认卡前先走一遍和真正执行时相同的参数解析，卡片上显示的就是实际会做的事。
+// 不联网、不用密钥。
+async function prepare(request) {
+  const p = request.params || {};
+  const cfg = readConfig(p);
+  const bucket = pickBucket(p, cfg, true);
+  if (p.action === 'link') return { bucket, key: readKey(p, 'key'), minutes: readLinkMinutes(p) };
+  if (p.action === 'delete') return { bucket, key: readDeleteKey(p) };
+  if (p.action === 'upload') {
+    readWaitSeconds(p);
+    readTimeoutMinutes(p);
+    const local = resolveLocalFile(p.workdir, p.path);
+    const key = uploadKey(local, p.key);
+    return {
+      bucket, key, rel: local.rel, sizeText: sizeText(local.size), modified: localTime(new Date(local.mtimeMs)),
+      expect: { ...fileIdentity(local), key },
+    };
+  }
+  throw new UserError('未知的预检类型。');
+}
+
 const METHODS = {
+  'obs/prepare': prepare,
   'obs/ping': ping,
   'obs/list': list,
   'obs/link': presign,

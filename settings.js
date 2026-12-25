@@ -19,6 +19,7 @@ function writeKv(patch) {
   const run = kvQueue.then(async () => {
     const cfg = await readKv();
     Object.assign(cfg, patch);
+    delete cfg.pendingConfirmations; // 1.1.0–1.1.1 放在这里的确认记录，现在改存插件数据目录
     return fetch('/kv', { method: 'PUT', body: JSON.stringify(cfg) });
   });
   kvQueue = run.catch(() => {});

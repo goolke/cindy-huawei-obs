@@ -1,12 +1,12 @@
 {
   "schemaVersion": 3,
-  "minCindyVersion": "0.1.150",
+  "minCindyVersion": "0.1.204",
   "id": "huawei-obs",
   "name": "华为云 OBS",
   "description": "让 AI 查看、下载、上传和删除华为云 OBS 桶里的文件，并生成限时下载链接。AK/SK 由 Cindy 加密保管，不会出现在对话里。",
   "whenToUse": "需要查看华为云 OBS（对象存储）桶里有哪些文件，把 OBS 上的文件（如数据库导出、报表、日志）下载到本地分析，把本地文件上传到 OBS，删除 OBS 上的文件，或生成一个能分享的限时下载链接时找我",
-  "version": "1.1.1",
-  "releaseNotes": "换上华为云图标。",
+  "version": "1.1.2",
+  "releaseNotes": "确认卡更可靠：上传前核对文件在确认后没有被改动或替换，卡片显示实际的文件、大小、修改时间、对象名和链接有效期，看不见的字符也会标出来；后台上传结束后卡片自动更新。\n确认记录改存插件自己的数据目录，不再放在设置里，避免设置被意外清空。\n确认只对发起它的任务有效。",
   "entry": "main.js",
   "command": "obs",
   "settingsHtml": "settings.html",
@@ -82,7 +82,7 @@
     },
     {
       "name": "obs_upload",
-      "description": "把当前任务工作目录里的一个文件上传到 OBS，默认传到插件设置里的默认桶。目标不是插件设置里的默认桶时，插件会先在对话里放一张确认卡（25 分钟内有效，用户晚点再点也可以），用户点「确认」后插件才执行：本次调用会先等用户约 40 秒，还没确认就返回 kind:awaiting_confirmation 和 job_id，这时提醒用户点卡片，再用 obs_job_status 传这个 job_id 等结果，不要重复调用本工具。用户取消或超时返回 OBS_NOT_CONFIRMED，此时不要换方式重试，先问用户。默认不覆盖：已有同名文件时会报错并说明现有文件的大小和时间，确认要覆盖再传 overwrite:true。大文件分段并行上传：默认同步等最多 45 秒（经过确认的上传最多 30 秒），没传完会转入后台继续并返回 job_id，之后用 obs_job_status 等待结果或取消（取消后 OBS 上不会留下半个文件）。只能上传工作目录里的文件，不能上传文件夹。",
+      "description": "把当前任务工作目录里的一个文件上传到 OBS，默认传到插件设置里的默认桶。目标不是插件设置里的默认桶时，插件会先在对话里放一张确认卡（25 分钟内有效，用户晚点再点也可以），用户点「确认」后插件才执行：本次调用会先等用户约 40 秒，还没确认就返回 kind:awaiting_confirmation 和 job_id，这时提醒用户点卡片，再用 obs_job_status 传这个 job_id 等结果，不要重复调用本工具。用户取消或超时返回 OBS_NOT_CONFIRMED，此时不要换方式重试，先问用户。默认不覆盖：已有同名文件时会报错并说明现有文件的大小和时间，确认要覆盖再传 overwrite:true。大文件分段并行上传：默认同步等最多 45 秒（经过确认的上传 20 秒），没传完会转入后台继续并返回 job_id，之后用 obs_job_status 等待结果或取消（取消后 OBS 上不会留下半个文件）。只能上传工作目录里的文件，不能上传文件夹。",
       "parameters": {
         "type": "object",
         "properties": {
@@ -180,7 +180,7 @@
             "type": "integer",
             "minimum": 0,
             "maximum": 100,
-            "description": "最多等几秒（默认 45，最多 100）。传 0 只看当前进度。"
+            "description": "最多等几秒（默认 45，最多 100；查确认编号时最多约 95）。传 0 只看当前进度。"
           },
           "action": {
             "type": "string",
@@ -259,5 +259,6 @@
     ]
   },
   "sessionContext": true,
-  "card": {}
+  "card": {},
+  "fs": true
 }

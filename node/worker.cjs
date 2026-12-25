@@ -22639,14 +22639,6 @@ function pickBucket(params, cfg, required) {
   }
   return bucket;
 }
-function scopedBucketOf(params, cfg) {
-  if (params && params.onlyDefault === true) {
-    if (!cfg.defaultBucket) throw new UserError("\u8FD8\u6CA1\u6709\u8BBE\u7F6E\u9ED8\u8BA4\u6876\uFF0C\u8BF7\u5728\u63D2\u4EF6\u8BBE\u7F6E\u91CC\u586B\u5199\u3002", "NO_DEFAULT_BUCKET");
-    if (params.bucket && params.bucket !== cfg.defaultBucket) throw new UserError("\u8FD9\u4E2A\u5DE5\u5177\u53EA\u80FD\u64CD\u4F5C\u9ED8\u8BA4\u6876\u3002", "NOT_DEFAULT_BUCKET");
-    return pickBucket({ bucket: cfg.defaultBucket }, cfg, true);
-  }
-  return pickBucket(params, cfg, true);
-}
 function readKey(params, field) {
   const key = params && typeof params[field] === "string" ? params[field] : "";
   if (!key || key.length > 1024) throw new UserError("\u9700\u8981\u63D0\u4F9B\u5BF9\u8C61\u540D\uFF08key\uFF09\uFF0C\u4F8B\u5982 exports/2026-12/data.csv\u3002");
@@ -22850,15 +22842,18 @@ async function list(request) {
     closeClient(client);
   }
 }
+function readLinkMinutes(p) {
+  let minutes = Number(p.expiresMinutes);
+  if (p.expiresMinutes === void 0 || p.expiresMinutes === null || p.expiresMinutes === "") minutes = DEFAULT_LINK_MINUTES;
+  if (!Number.isFinite(minutes) || minutes < 1) throw new UserError(`expires_minutes \u5FC5\u987B\u662F 1\u2013${MAX_LINK_MINUTES} \u4E4B\u95F4\u7684\u5206\u949F\u6570\u3002`);
+  return Math.min(MAX_LINK_MINUTES, Math.floor(minutes));
+}
 async function presign(request) {
   const p = request.params || {};
   let cfg = readConfig(p);
   const bucket = pickBucket(p, cfg, true);
   const key = readKey(p, "key");
-  let minutes = Number(p.expiresMinutes);
-  if (p.expiresMinutes === void 0 || p.expiresMinutes === null || p.expiresMinutes === "") minutes = DEFAULT_LINK_MINUTES;
-  if (!Number.isFinite(minutes) || minutes < 1) throw new UserError(`expires_minutes \u5FC5\u987B\u662F 1\u2013${MAX_LINK_MINUTES} \u4E4B\u95F4\u7684\u5206\u949F\u6570\u3002`);
-  minutes = Math.min(MAX_LINK_MINUTES, Math.floor(minutes));
+  const minutes = readLinkMinutes(p);
   cfg = await forBucket(request, cfg, bucket);
   const client = openClient(request, cfg, { bucket });
   try {
@@ -22880,11 +22875,7 @@ async function presign(request) {
     closeClient(client);
   }
 }
-async function remove(request) {
-  const p = request.params || {};
-  const callId = typeof p.callId === "string" ? p.callId : null;
-  let cfg = readConfig(p);
-  const bucket = scopedBucketOf(p, cfg);
+function readDeleteKey(p) {
   const key = readKey(p, "key");
   if (key.endsWith("/")) {
     throw new UserError("\u4E0D\u80FD\u76F4\u63A5\u5220\u9664\u6587\u4EF6\u5939\uFF08\u4EE5 / \u7ED3\u5C3E\uFF09\u3002\u8BF7\u6307\u5B9A\u5177\u4F53\u7684\u6587\u4EF6\uFF1B\u8981\u6E05\u7A7A\u6587\u4EF6\u5939\uFF0C\u5148\u7528 obs_list \u5217\u51FA\uFF0C\u518D\u9010\u4E2A\u5220\u9664\u3002");
@@ -22892,6 +22883,14 @@ async function remove(request) {
   if (key.split("/").some((seg) => seg === "." || seg === "..")) {
     throw new UserError("\u5BF9\u8C61\u540D\u91CC\u4E0D\u80FD\u6709 . \u6216 .. \u8FD9\u6837\u7684\u8DEF\u5F84\u6BB5\uFF0C\u8BF7\u7528 obs_list \u5217\u51FA\u7684\u5B8C\u6574\u5BF9\u8C61\u540D\u3002");
   }
+  return key;
+}
+async function remove(request) {
+  const p = request.params || {};
+  const callId = typeof p.callId === "string" ? p.callId : null;
+  let cfg = readConfig(p);
+  const bucket = pickBucket(p, cfg, true);
+  const key = readDeleteKey(p);
   const busy = runningJobs().find((j) => j.bucket === bucket && j.key === key);
   if (busy || startingKeys.has(`${bucket}
 ${key}`)) {
@@ -23459,7 +23458,27 @@ function resolveLocalFile(workdir, raw) {
   }
   const st = fs.statSync(full);
   if (!st.isFile()) throw new UserError(`\u300C${input}\u300D\u4E0D\u662F\u6587\u4EF6\uFF08\u4E0D\u80FD\u76F4\u63A5\u4E0A\u4F20\u6587\u4EF6\u5939\uFF0C\u8BF7\u9010\u4E2A\u4E0A\u4F20\u6216\u5148\u6253\u5305\uFF09\u3002`);
-  return { full, rel: rel.split(path.sep).join("/"), name: path.basename(input), size: st.size };
+  return { full, rel: rel.split(path.sep).join("/"), name: path.basename(input), size: st.size, mtimeMs: st.mtimeMs, ctimeMs: st.ctimeMs, ino: st.ino, dev: st.dev };
+}
+function uploadKey(local, raw) {
+  let key = typeof raw === "string" ? raw.trim() : "";
+  if (!key) key = local.name;
+  else if (key.endsWith("/")) key += local.name;
+  readKey({ key }, "key");
+  return key;
+}
+function fileIdentity(local) {
+  return { rel: local.rel, size: local.size, mtimeMs: local.mtimeMs, ctimeMs: local.ctimeMs, ino: local.ino, dev: local.dev };
+}
+function sameIdentity(a, b) {
+  return ["rel", "size", "mtimeMs", "ctimeMs", "ino", "dev"].every((k) => a[k] === b[k]);
+}
+function checkExpected(local, key, expect) {
+  if (!expect) return;
+  const same = sameIdentity(fileIdentity(local), expect) && expect.key === key;
+  if (!same) {
+    throw new UserError("\u8981\u4E0A\u4F20\u7684\u6587\u4EF6\u5728\u4F60\u786E\u8BA4\u4E4B\u540E\u88AB\u6539\u52A8\u3001\u66FF\u6362\u6216\u6539\u540D\u4E86\uFF0C\u4E3A\u5B89\u5168\u8D77\u89C1\u6CA1\u6709\u4E0A\u4F20\u3002\u8BF7\u91CD\u65B0\u53D1\u8D77\u4E0A\u4F20\uFF0C\u5E76\u5728\u65B0\u7684\u786E\u8BA4\u5361\u4E0A\u6838\u5BF9\u3002", "FILE_CHANGED");
+  }
 }
 function sameObject(a, b) {
   return a && b && a.etag === b.etag && String(a.lastModified) === String(b.lastModified) && a.size === b.size;
@@ -23468,13 +23487,11 @@ async function upload(request) {
   const p = request.params || {};
   const callId = typeof p.callId === "string" ? p.callId : null;
   let cfg = readConfig(p);
-  const bucket = scopedBucketOf(p, cfg);
+  const bucket = pickBucket(p, cfg, true);
   const opts = { waitSeconds: readWaitSeconds(p), timeoutMinutes: readTimeoutMinutes(p), callId };
   const local = resolveLocalFile(p.workdir, p.path);
-  let key = typeof p.key === "string" ? p.key.trim() : "";
-  if (!key) key = local.name;
-  else if (key.endsWith("/")) key += local.name;
-  readKey({ key }, "key");
+  const key = uploadKey(local, p.key);
+  checkExpected(local, key, p.expect);
   const ctx = `${bucket}/${key}`;
   const release = reserveSlot();
   const agent = newAgent();
@@ -23498,18 +23515,31 @@ async function upload(request) {
     if (callId) pendingStarts.delete(callId);
     release();
     unmark();
-    const doneResult = (job, extraNote) => ({
-      kind: "upload",
-      job_id: job.id,
-      bucket,
-      key,
-      localFile: local.rel,
-      size: local.size,
-      sizeText: sizeText(local.size),
-      overwritten: existing ? true : void 0,
-      elapsedSeconds: Math.max(0, Math.round((Date.now() - job.startedAt) / 1e3)),
-      note: (extraNote || "") + "\u5DF2\u4E0A\u4F20\u3002\u9700\u8981\u5206\u4EAB\u7ED9\u522B\u4EBA\u65F6\u53EF\u4EE5\u7528 obs_link \u751F\u6210\u9650\u65F6\u4E0B\u8F7D\u94FE\u63A5\u3002"
-    });
+    const changedDuring = () => {
+      if (!p.expect) return false;
+      try {
+        const st = fs.statSync(local.full);
+        return !sameIdentity(fileIdentity({ ...local, size: st.size, mtimeMs: st.mtimeMs, ctimeMs: st.ctimeMs, ino: st.ino, dev: st.dev }), p.expect);
+      } catch {
+        return true;
+      }
+    };
+    const doneResult = (job, extraNote) => {
+      const changed = changedDuring();
+      return {
+        kind: "upload",
+        ...changed ? { fileChangedDuringUpload: true } : {},
+        job_id: job.id,
+        bucket,
+        key,
+        localFile: local.rel,
+        size: local.size,
+        sizeText: sizeText(local.size),
+        overwritten: existing ? true : void 0,
+        elapsedSeconds: Math.max(0, Math.round((Date.now() - job.startedAt) / 1e3)),
+        note: (changed ? "\u6CE8\u610F\uFF1A\u672C\u5730\u6587\u4EF6\u5728\u4E0A\u4F20\u8FC7\u7A0B\u4E2D\u88AB\u6539\u52A8\u8FC7\uFF0COBS \u4E0A\u7684\u5185\u5BB9\u53EF\u80FD\u548C\u7528\u6237\u786E\u8BA4\u65F6\u7684\u7248\u672C\u4E0D\u4E00\u81F4\uFF0C\u8BF7\u544A\u8BC9\u7528\u6237\u3002" : "") + (extraNote || "") + "\u5DF2\u4E0A\u4F20\u3002\u9700\u8981\u5206\u4EAB\u7ED9\u522B\u4EBA\u65F6\u53EF\u4EE5\u7528 obs_link \u751F\u6210\u9650\u65F6\u4E0B\u8F7D\u94FE\u63A5\u3002"
+      };
+    };
     return await startJob("upload", { bucket, key, size: local.size, hadExisting: Boolean(existing) }, opts, async (job) => {
       job.cleanup = () => agent.destroy();
       job.afterStop = async () => {
@@ -23636,7 +23666,30 @@ process.on("uncaughtException", (err) => {
   } catch {
   }
 });
+async function prepare(request) {
+  const p = request.params || {};
+  const cfg = readConfig(p);
+  const bucket = pickBucket(p, cfg, true);
+  if (p.action === "link") return { bucket, key: readKey(p, "key"), minutes: readLinkMinutes(p) };
+  if (p.action === "delete") return { bucket, key: readDeleteKey(p) };
+  if (p.action === "upload") {
+    readWaitSeconds(p);
+    readTimeoutMinutes(p);
+    const local = resolveLocalFile(p.workdir, p.path);
+    const key = uploadKey(local, p.key);
+    return {
+      bucket,
+      key,
+      rel: local.rel,
+      sizeText: sizeText(local.size),
+      modified: localTime(new Date(local.mtimeMs)),
+      expect: { ...fileIdentity(local), key }
+    };
+  }
+  throw new UserError("\u672A\u77E5\u7684\u9884\u68C0\u7C7B\u578B\u3002");
+}
 var METHODS = {
+  "obs/prepare": prepare,
   "obs/ping": ping,
   "obs/list": list,
   "obs/link": presign,
